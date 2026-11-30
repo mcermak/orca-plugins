@@ -13,6 +13,9 @@ export const SAMPLE_FOREST: Forest = {
       host: 'local',
       status: 'in-progress',
       linkedPR: null,
+      jiraKey: null,
+      specsUrl: null,
+      lastActiveAt: 1795197990000, // generatedAt - 10s (most recent in the box)
       parentId: null,
       childIds: ['r::integrations', 'r::phone'],
       agents: [{ sessionId: 's1', agent: 'claude', kind: 'chat', state: 'working', title: 'Lead change' }],
@@ -27,6 +30,9 @@ export const SAMPLE_FOREST: Forest = {
       host: 'local',
       status: 'in-progress',
       linkedPR: 1375,
+      jiraKey: 'INT-4527',
+      specsUrl: 'https://github.com/CloudTalk-io/specs/tree/main/initiatives/INT-4527-log-call-on-crm-record-agent-worked-on',
+      lastActiveAt: 1795197980000, // generatedAt - 20s
       parentId: 'r::contacts',
       childIds: [],
       agents: [{ sessionId: 's2', agent: 'claude', kind: 'chat', state: 'working', title: 'Wire contract' }],
@@ -58,6 +64,9 @@ export const SAMPLE_FOREST: Forest = {
       host: 'local',
       status: 'in-progress',
       linkedPR: null,
+      jiraKey: null,
+      specsUrl: null,
+      lastActiveAt: 1795197970000, // generatedAt - 30s
       parentId: 'r::contacts',
       childIds: [],
       agents: [{ sessionId: 's3', agent: 'codex', kind: 'terminal', state: 'done', title: 'CSP header' }],
@@ -81,6 +90,9 @@ export const SAMPLE_FOREST: Forest = {
       host: 'local',
       status: 'in-progress',
       linkedPR: 812,
+      jiraKey: null,
+      specsUrl: null,
+      lastActiveAt: 1795190800000, // generatedAt - 2h: old enough to count as sleeping
       parentId: null,
       childIds: [],
       agents: [],
