@@ -4,7 +4,7 @@
 // `orca worktree list --json` carries `parentWorktreeId` / `childWorktreeIds`.
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { WorktreeNode } from './protocol.ts'
-import { buildForest, loopFromState, ownerRepoFromUrl, prFromGh } from './forest.ts'
+import { buildForest, jiraKeyFromText, loopFromState, ownerRepoFromUrl, prFromGh, SPECS_REPO } from './forest.ts'
 
 // `node:*` has no types under the plugin tsconfig; the worker runs in real Node, so these resolve.
 // Non-literal specifiers keep tsc from trying (and failing) to resolve the builtins' types.
@@ -38,6 +38,42 @@ function worktreePath(id: string): string {
   return i >= 0 ? id.slice(i + 2) : id
 }
 
+// ---- Specs initiative index: Jira key -> the CloudTalk-io/specs initiative folder ----
+// The specs repo names each initiative folder `<JIRA-KEY>-<kebab>`, so one directory listing maps
+// every key to its folder. Cached for a few minutes; a failure (no gh / offline) leaves it empty.
+const SPECS_TTL_MS = 5 * 60 * 1000
+let specsIndex: { at: number; byKey: Map<string, string> } | null = null
+
+async function specsInitiativeIndex(): Promise<Map<string, string>> {
+  if (specsIndex && Date.now() - specsIndex.at < SPECS_TTL_MS) return specsIndex.byKey
+  const byKey = new Map<string, string>()
+  try {
+    // The contents API returns the whole directory (up to 1000 entries) in one response, so no
+    // --paginate (which would concatenate JSON arrays and break the parse).
+    const rows: any[] = await runJson('gh', ['api', `repos/${SPECS_REPO}/contents/initiatives`])
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (row?.type !== 'dir' || typeof row.name !== 'string') continue
+      const key = jiraKeyFromText(row.name)
+      if (key && !byKey.has(key)) byKey.set(key, row.name) // first folder for a key wins
+    }
+  } catch {
+    // gh missing, not authed, or offline: no auto specs links this round (manual links still work).
+  }
+  specsIndex = { at: Date.now(), byKey }
+  return byKey
+}
+
+// Attach the specs initiative URL to every worktree whose Jira key has a folder.
+async function resolveSpecs(nodes: WorktreeNode[]): Promise<void> {
+  if (!nodes.some((n) => n.jiraKey)) return
+  const byKey = await specsInitiativeIndex()
+  if (byKey.size === 0) return
+  for (const n of nodes) {
+    const folder = n.jiraKey ? byKey.get(n.jiraKey) : undefined
+    if (folder) n.specsUrl = `https://github.com/${SPECS_REPO}/tree/main/initiatives/${encodeURIComponent(folder)}`
+  }
+}
+
 // Attach the open PR (via gh, run in the worktree) and the finish-task loop state (via its state.json).
 async function enrich(node: WorktreeNode, home: string): Promise<void> {
   const cwd = worktreePath(node.id)
@@ -47,13 +83,15 @@ async function enrich(node: WorktreeNode, home: string): Promise<void> {
   try {
     raw = await runJson(
       'gh',
-      ['pr', 'view', ...ref, '--json', 'number,url,state,isDraft,reviewDecision,mergeStateStatus,statusCheckRollup,reviews'],
+      ['pr', 'view', ...ref, '--json', 'number,url,state,isDraft,reviewDecision,mergeStateStatus,statusCheckRollup,reviews,title'],
       cwd
     )
   } catch {
     return // no PR for this branch, or gh unavailable here
   }
   node.pr = prFromGh(raw)
+  // The branch is the first source of a Jira key; fall back to the PR title (e.g. a slug branch).
+  if (!node.jiraKey) node.jiraKey = jiraKeyFromText(raw.title)
 
   const or = ownerRepoFromUrl(raw.url)
   if (!or) return
@@ -103,6 +141,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         .filter((n) => n.linkedPR != null || n.agents.length > 0)
         .slice(0, ENRICH_CAP)
       await Promise.all(candidates.map((n) => enrich(n, home)))
+
+      // After enrich (so a PR-title key counts too), link each key to its specs initiative.
+      await resolveSpecs(Object.values(forest.nodes))
 
       return forest
     } catch (e) {

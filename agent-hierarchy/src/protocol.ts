@@ -42,6 +42,12 @@ export type WorktreeNode = {
   host: string | null
   status: string | null
   linkedPR: number | null
+  /** The Jira-style key for this worktree, from its branch (else its PR title in the worker). */
+  jiraKey: string | null
+  /** Link to the matching CloudTalk-io/specs initiative, when the worker resolved one from the key. */
+  specsUrl: string | null
+  /** Epoch-ms of this worktree's last activity (Orca's `lastActivityAt`), for recency ordering. */
+  lastActiveAt: number | null
   parentId: string | null
   childIds: string[]
   agents: AgentNode[]

@@ -2,11 +2,17 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as worker from './worker.ts'
 import {
+  agentStatus,
   buildForest,
   deriveRepo,
   deriveStatus,
+  groupInitiatives,
+  isActivityBox,
+  isAwake,
+  jiraKeyFromText,
   loopFromState,
   agentStateDot,
+  memberStatus,
   ownerRepoFromUrl,
   prFromGh,
   prStatus,
@@ -18,6 +24,7 @@ import {
   type RawWorktree
 } from './forest.ts'
 import type { WorktreeNode } from './protocol.ts'
+import { SAMPLE_FOREST } from './sample.ts'
 
 function node(partial: Partial<WorktreeNode>): WorktreeNode {
   return {
@@ -28,6 +35,9 @@ function node(partial: Partial<WorktreeNode>): WorktreeNode {
     host: 'local',
     status: null,
     linkedPR: null,
+    jiraKey: null,
+    specsUrl: null,
+    lastActiveAt: null,
     parentId: null,
     childIds: [],
     agents: [],
@@ -156,6 +166,71 @@ test('dots map tone and agent state to a colored glyph', () => {
   assert.equal(agentStateDot('working'), '🔵')
   assert.equal(agentStateDot('done'), '🟢')
   assert.equal(agentStateDot('whatever'), '⚪')
+})
+
+test('jiraKeyFromText pulls a Jira key from a branch or title, uppercased', () => {
+  assert.equal(jiraKeyFromText('int-4527'), 'INT-4527')
+  assert.equal(jiraKeyFromText('feature/INT-4527-wire-contract'), 'INT-4527')
+  assert.equal(jiraKeyFromText('AI-859: fix the thing'), 'AI-859')
+  assert.equal(jiraKeyFromText('fix-csp'), null) // no issue number
+  assert.equal(jiraKeyFromText('feat/cross-repo'), null)
+  assert.equal(jiraKeyFromText(null), null)
+})
+
+test('buildForest derives jiraKey from the branch', () => {
+  const f = buildForest([{ id: 'w', projectId: 'github:o/integrations', branch: 'refs/heads/int-4527' }], [], 1)
+  assert.equal(f.nodes['w'].jiraKey, 'INT-4527')
+})
+
+test('agentStatus/memberStatus fall back to the agents when there is no PR', () => {
+  assert.equal(agentStatus([{ sessionId: 's', agent: 'claude', kind: 'chat', state: 'working', title: null }])?.tone, 'accent')
+  assert.equal(agentStatus([{ sessionId: 's', agent: 'claude', kind: 'chat', state: 'blocked', title: null }])?.tone, 'danger')
+  assert.equal(agentStatus([])?.label, undefined)
+  // memberStatus prefers the PR/loop status when present, else the agent status.
+  assert.equal(memberStatus(node({ agents: [{ sessionId: 's', agent: 'c', kind: 'chat', state: 'working', title: null }] }))?.label, 'Working')
+  assert.equal(memberStatus(node({ pr: prFromGh({ state: 'MERGED' }) }))?.label, 'Merged')
+})
+
+test('groupInitiatives in activity mode keeps a fan-out as one box, named by its single ticket', () => {
+  const inits = groupInitiatives(SAMPLE_FOREST, 'activity')
+  const labels = inits.map((i) => i.label).sort()
+  // The contacts tree (root has no key) collapses to one box, taking the child's INT-4527.
+  assert.deepEqual(labels, ['INT-4527', 'ansible · main'])
+  const int = inits.find((i) => i.label === 'INT-4527')!
+  assert.equal(int.jiraKey, 'INT-4527')
+  assert.equal(int.members.length, 3) // contacts + integrations + phone
+  assert.equal(int.working, 2) // the two working agents
+  assert.ok(int.specsUrl?.includes('INT-4527'), 'the box surfaces a member-resolved specs link')
+  assert.ok(int.slackUrl?.includes('slack.com'), 'the box surfaces the review-request Slack thread')
+})
+
+test('isAwake: live agents or recent activity count; an old quiet box is sleeping', () => {
+  const now = SAMPLE_FOREST.generatedAt
+  const inits = groupInitiatives(SAMPLE_FOREST, 'activity')
+  assert.equal(isAwake(inits.find((i) => i.label === 'INT-4527')!, now), true) // working agents
+  assert.equal(isAwake(inits.find((i) => i.label.startsWith('ansible'))!, now), false) // merged, 2h idle
+})
+
+test('groupInitiatives orders boxes by most-recent activity first', () => {
+  const inits = groupInitiatives(SAMPLE_FOREST, 'activity')
+  assert.equal(inits[0].label, 'INT-4527') // its newest member (gen-10s) beats ansible (gen-2h)
+  assert.ok((inits[0].lastActiveAt ?? 0) > (inits[1].lastActiveAt ?? 0))
+})
+
+test('isActivityBox keeps real activities and drops a bare idle checkout', () => {
+  // A lone worktree on main: no agent, no PR, no lineage, no key -> not a Boards activity.
+  const idle = buildForest([{ id: 'x', projectId: 'github:o/repo', branch: 'refs/heads/main' }], [], 1)
+  assert.equal(groupInitiatives(idle, 'activity').filter(isActivityBox).length, 0)
+  // The sample's boxes are all real activities (agents / PRs / lineage / keys).
+  assert.equal(groupInitiatives(SAMPLE_FOREST, 'activity').filter(isActivityBox).length, 2)
+})
+
+test('groupInitiatives in ticket mode splits strictly by Jira key', () => {
+  const inits = groupInitiatives(SAMPLE_FOREST, 'ticket')
+  const labels = inits.map((i) => i.label).sort()
+  // Only the integrations worktree has a key; the rest each stand alone.
+  assert.deepEqual(labels, ['INT-4527', 'ansible / main', 'contacts / orchestrator', 'phone / fix-csp'])
+  assert.equal(inits.find((i) => i.label === 'INT-4527')!.members.length, 1)
 })
 
 test('navigate.focus focuses the agent terminal when resolvable', async () => {
