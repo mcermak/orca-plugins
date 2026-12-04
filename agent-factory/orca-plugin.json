@@ -1,0 +1,47 @@
+{
+  "manifestVersion": 2,
+  "id": "agent-factory",
+  "name": "Agent Factory",
+  "version": "0.1.0",
+  "description": "A control surface for one unit of work: its delivery pipeline stage, live, with act-on-it controls.",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "agent-factory",
+        "title": "Agent Factory",
+        "icon": "rocket",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "terminal:read"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}
